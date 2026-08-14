@@ -133,6 +133,9 @@ git 仓库**，它包含你的个人模型路由）。
 
 ## 开发
 
+插件除 Node 内置模块外**零第三方依赖**：其余一切（`llm`、`attachments`、
+`tools`、`session`）均通过 Cordis 服务读取。
+
 ```bash
 npm test          # 运行 node --test 单元测试（零第三方依赖）
 ```
