@@ -1,0 +1,8 @@
+{
+  "vision": {
+    "provider": "my-vision-provider",
+    "model": "vision-model"
+  },
+  "prompt": "请详细描述这张图片的内容：包括其中的文字（请原文引用）、主要对象、布局、颜色与氛围，以及任何可能对后续问题有用的细节。如果图片中有代码、表格或公式，请完整准确地转录。",
+  "maxTokens": 1500
+}

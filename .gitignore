@@ -1,0 +1,10 @@
+# 依赖
+node_modules/
+
+# 日志与系统文件
+*.log
+.DS_Store
+
+# 本地配置文件：包含真实模型路由等个人设置，请勿提交。
+# 公开模板请使用仓库内的 image-describe.example.json。
+/image-describe.json

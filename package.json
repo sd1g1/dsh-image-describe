@@ -1,0 +1,36 @@
+{
+  "name": "dsh-image-describe",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DeepSeek Harness 宿主插件：让不支持图片输入的纯文本主模型也能\"看图\"（describe_image 工具 + 图片标记替换）",
+  "type": "module",
+  "main": "lib/index.js",
+  "files": [
+    "lib/**/*.js",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "cordis",
+    "vision",
+    "image-description",
+    "llm",
+    "plugin"
+  ],
+  "license": "MIT",
+  "author": "dsh-image-describe contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sd1g1/dsh-image-describe.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sd1g1/dsh-image-describe/issues"
+  },
+  "homepage": "https://github.com/sd1g1/dsh-image-describe#readme",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1"
+  }
+}
