@@ -15,23 +15,24 @@ DeepSeek Harness 宿主插件：让**不支持图片输入（纯文本）的主�
 
 支持图片输入的模型看不到该工具（直接用原生 `read_image` 即可），两者互补互不干扰。
 
-## 安装（dsh bundle）
+## 安装（dsh CLI）
 
 ```bash
 # 1. 克隆到 DSH 扩展目录
 git clone https://github.com/sd1g1/dsh-image-describe.git \
   ~/.dsh/extensions/dsh-image-describe
+
+# 2. 用 dsh CLI 安装（自动添加 link 依赖，并挂载到该 profile 的 bundles 层）
+dsh plugin --profile <name> add link:/home/<user>/.dsh/extensions/dsh-image-describe
+
+# 3. 重启宿主
 ```
 
-```bash
-# 2. 在 ~/.dsh/profiles/<name>/package.json 中挂载：
-#    dependencies 加："@local/dsh-image-describe": "link:<上述扩展目录的绝对路径>"
-#    dsh.profile.bundles 加："@local/dsh-image-describe"
-```
+`dsh plugin` 会把参数转发给 profile 目录下的 pnpm，并在安装成功后自动把
+声明了 `dsh.bundle` 的包加入 `dsh.profile.bundles`。卸载同理：
 
 ```bash
-# 3. 在 profile 目录安装依赖并重启宿主
-cd ~/.dsh/profiles/<name> && pnpm install
+dsh plugin --profile <name> remove @local/dsh-image-describe
 ```
 
 ## 配置
