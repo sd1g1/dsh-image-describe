@@ -49,16 +49,33 @@ DeepSeek Harness 宿主插件：让**不支持图片输入（纯文本）的主�
 - 一个**支持图片输入**的视觉模型（任意 provider，如自建或第三方服务），用于执行
   描述任务。
 
-## 安装
+## 安装（作为 dsh bundle）
+
+本插件是 **dsh profile bundle**：包内 `cordis.patch.yml` 声明自己的运行时行，
+由 profile 的 `dsh.profile.bundles` 列表作为补丁层加载（与官方
+`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app` 同构）。
 
 ```bash
-# 克隆到 DSH 扩展目录（目录名即插件名）
+# 1. 克隆到 DSH 扩展目录（目录名即插件名）
 git clone https://github.com/sd1g1/dsh-image-describe.git \
   ~/.dsh/extensions/dsh-image-describe
 ```
 
-重启宿主或按宿主的扩展热加载机制生效。插件默认处于**休眠**状态，直到你创建了
-配置文件（见下），因此未配置时不影响任何请求。
+```bash
+# 2. 在 profile manifest（~/.dsh/profiles/<name>/package.json）中挂载：
+#    dependencies 加一行（link 到扩展目录，@local 是 DSH 本地 link 命名空间）：
+#      "@local/dsh-image-describe": "link:/home/<user>/.dsh/extensions/dsh-image-describe"
+#    dsh.profile.bundles 加一项：
+#      "@local/dsh-image-describe"
+```
+
+```bash
+# 3. 在 profile 目录安装依赖并重启宿主
+cd ~/.dsh/profiles/<name> && pnpm install
+```
+
+插件默认处于**休眠**状态，直到你创建了配置文件（见下），因此未配置时不影响
+任何请求。
 
 ## 配置
 
@@ -123,6 +140,8 @@ npm test          # 运行 node --test 单元测试（零第三方依赖）
 - `lib/index.js` —— 插件与纯函数（`markerText`、`collectImageBlocks`、
   `rewriteMessages`、`parseConfigSection`、`stripJsonComments`、`loadConfig`、
   `resolveAttachmentRef`、`describeAttachment`、`streamText`，均导出供测试）
+- `cordis.patch.yml` —— dsh bundle 补丁层（`dsh.bundle.patch` 声明，安装
+  `image-describe` 运行时行）
 - `test/image-describe.test.js` —— `node --test` 单元测试
 - `image-describe.example.json` —— 配置模板（纯 JSON）
 
