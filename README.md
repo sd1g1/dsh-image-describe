@@ -17,23 +17,22 @@ DeepSeek Harness 宿主插件：让**不支持图片输入（纯文本）的主�
 
 ## 安装（dsh CLI）
 
+无需克隆到扩展目录，一条命令从 git 仓库直接安装：
+
 ```bash
-# 1. 克隆到 DSH 扩展目录
-git clone https://github.com/sd1g1/dsh-image-describe.git \
-  ~/.dsh/extensions/dsh-image-describe
-
-# 2. 用 dsh CLI 安装（自动添加 link 依赖，并挂载到该 profile 的 bundles 层）
-dsh plugin --profile <name> add link:/home/<user>/.dsh/extensions/dsh-image-describe
-
-# 3. 重启宿主
+# 从 GitHub 安装（自动添加依赖并挂载到该 profile 的 bundles 层）
+dsh plugin --profile <name> add github:sd1g1/dsh-image-describe
 ```
 
-`dsh plugin` 会把参数转发给 profile 目录下的 pnpm，并在安装成功后自动把
-声明了 `dsh.bundle` 的包加入 `dsh.profile.bundles`。卸载同理：
+`dsh plugin` 会把参数转发给 profile 目录下的 pnpm，安装成功后自动把声明了
+`dsh.bundle` 的包加入 `dsh.profile.bundles`。卸载同理：
 
 ```bash
 dsh plugin --profile <name> remove @local/dsh-image-describe
 ```
+
+> npm 安装暂不可用：`dsh-image-describe` 包名在 npm 上已被他人占用，本插件按
+> 源码分发（git）。
 
 ## 配置
 
