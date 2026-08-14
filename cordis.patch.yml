@@ -1,6 +1,5 @@
 # DSH Bundle 补丁：安装 image-describe 运行时行。
-# 作为 dsh.profile.bundles 的一层加载；用户可从自己的 profile cordis.patch.yml
-# 按 id 覆盖这一行。
+# 作为 dsh.profile.bundles 的一层加载；可从自己的 profile cordis.patch.yml 按 id 覆盖这一行。
 - insert:
     - id: image-describe
       name: '@local/dsh-image-describe'
