@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, collectImageBlocks, contentHasImage, describeAttachment, installDefaultConfig,
-  loadConfig, markerText, parseConfigSection, resolveAttachmentRef, rewriteMessages,
-  stripJsonComments, supportsImageInput, streamText
+  apply, attachmentFromFile, collectImageBlocks, contentHasImage, describeAttachment,
+  inferImageMediaType, installDefaultConfig, loadConfig, markerText, parseConfigSection,
+  resolveAttachmentRef, rewriteMessages, stripJsonComments, supportsImageInput, streamText
 } from "../lib/index.js";
 
 /** 每个测试套件的临时目录；每个测试使用各自的文件路径（模块缓存按路径区分）。 */
@@ -30,6 +30,7 @@ const VISION_CONFIG = `{"vision": {"provider": "my-vision-provider", "model": "v
 const ref = { attachmentId: "sha256:aaa", mediaType: "image/png", bytes: 123, width: 10, height: 10 };
 const image = { type: "image", attachment: ref };
 const text = { type: "text", text: "hello" };
+const PNG_MAGIC = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 test("markerText embeds the attachmentId and hints at the tool", () => {
   const marker = markerText(image);
@@ -142,6 +143,35 @@ test("resolveAttachmentRef finds compacted history and other loaded sessions", (
   assert.equal(resolveAttachmentRef({ session: { deriveMessages: () => [] } }, "sha256:aaa", store), ref);
 });
 
+test("inferImageMediaType uses the extension first and magic bytes as fallback", () => {
+  assert.equal(inferImageMediaType("a.PNG", new Uint8Array()), "image/png");
+  assert.equal(inferImageMediaType("photo.jpeg", new Uint8Array()), "image/jpeg");
+  assert.equal(inferImageMediaType("a.webp", new Uint8Array()), "image/webp");
+  assert.equal(inferImageMediaType("unknown.bin", PNG_MAGIC), "image/png");
+  assert.equal(inferImageMediaType("unknown.bin", new Uint8Array([1, 2, 3])), undefined);
+});
+
+test("attachmentFromFile reads through ctx.fs and persists via ctx.attachments", async () => {
+  const seen = [];
+  const ctx = {
+    get: (name) => name === "fs" ? {
+      resolve: async (filePath, options) => { seen.push(["resolve", filePath, options]); return { targetKey: filePath, displayPath: filePath }; },
+      stat: async (target) => { seen.push(["stat", target.displayPath]); return { version: "v1", type: "file", size: PNG_MAGIC.length }; },
+      readBytes: async (target, signal, maxBytes) => { seen.push(["readBytes", target.displayPath, maxBytes]); return PNG_MAGIC; }
+    } : name === "attachments" ? {
+      imageLimits: { maxImageBytes: 1024 },
+      saveImage: async (input) => { seen.push(["saveImage", input]); return { attachmentId: "sha256:file", ...input }; }
+    } : undefined
+  };
+  const saved = await attachmentFromFile(ctx, "/tmp/pic.unknown", { cwd: "/work", signal: undefined });
+  assert.equal(saved.attachmentId, "sha256:file");
+  const save = seen.find(([name]) => name === "saveImage")[1];
+  assert.equal(save.mediaType, "image/png"); // 未知扩展名回退到魔数
+  assert.equal(save.name, "pic.unknown");
+  const read = seen.find(([name]) => name === "readBytes")[2];
+  assert.equal(read, 1024);
+});
+
 test("describeAttachment verifies bytes then streams the instruction + image to the vision model", async () => {
   const seen = [];
   const ctx = {
@@ -173,7 +203,7 @@ function mockCtx({ targetSupportsImage = false, visionFails = false, toolsAvaila
   const calls = [];
   const registrations = [];
   const injectCallbacks = [];
-  const state = { toolsAvailable, sessions: [] };
+  const state = { toolsAvailable, sessions: [], files: new Map(), savedImages: [] };
   const llm = {
     resolveModelInfo: async (provider, model) => {
       if (model === "vision-model") return { provider, id: model, inputModalities: ["text", "image"] };
@@ -208,8 +238,23 @@ function mockCtx({ targetSupportsImage = false, visionFails = false, toolsAvaila
       if (name === "system-prompt/assemble") ctx._assembleListener = listener;
     },
     get: (name) => name === "llm" ? llm : name === "attachments" ? {
-      readImage: async () => ({ ref, data: new Uint8Array(4) })
-    } : name === "sessions" ? { list: () => state.sessions } : name === "tools" && state.toolsAvailable ? { register: (definition) => { registrations.push(definition); return () => {}; } } : undefined,
+      imageLimits: { maxImageBytes: 1024 * 1024 },
+      readImage: async (r) => ({ ref: r, data: new Uint8Array(4) }),
+      saveImage: async (input) => {
+        state.savedImages.push(input);
+        return { attachmentId: "sha256:file", ...input };
+      }
+    } : name === "sessions" ? { list: () => state.sessions } : name === "fs" ? {
+      resolve: async (filePath, options = {}) => {
+        const resolved = options.cwd !== void 0 && !filePath.startsWith("/") ? join(options.cwd, filePath) : filePath;
+        return { targetKey: resolved, displayPath: resolved };
+      },
+      stat: async (target) => {
+        const data = state.files.get(target.targetKey);
+        return data === void 0 ? void 0 : { version: "v1", type: "file", size: data.length };
+      },
+      readBytes: async (target) => state.files.get(target.targetKey)
+    } : name === "tools" && state.toolsAvailable ? { register: (definition) => { registrations.push(definition); return () => {}; } } : undefined,
     inject: (names, callback) => {
       injectCallbacks.push({ names, callback });
       // 模拟 Cordis：所依赖服务当前全部可用时立即执行回调。
@@ -319,8 +364,10 @@ test("apply: registers the describe_image tool with the right schema", () => {
   const tool = registrations[0];
   assert.equal(tool.name, "describe_image");
   assert.equal(tool.parameters.type, "object");
-  assert.deepEqual(tool.parameters.required, ["attachment"]);
+  assert.equal(tool.parameters.required, undefined);
+  assert.deepEqual(tool.parameters.anyOf, [{ required: ["attachment"] }, { required: ["path"] }]);
   assert.equal(typeof tool.parameters.properties.attachment.type, "string");
+  assert.equal(typeof tool.parameters.properties.path.type, "string");
   assert.equal(typeof tool.output.render, "function");
   assert.equal(typeof tool.execute, "function");
 });
@@ -430,6 +477,22 @@ test("tool execute: omitted instruction falls back to the configured prompt", as
   assert.match(visionCall.messages[0].content[0].text, /^请详细描述/); // 内置默认提示词
 });
 
+test("tool execute: describes a local image file by path", async () => {
+  const { ctx, calls, registrations, state } = mockCtx();
+  apply(ctx, { configPath: writeConfig(VISION_CONFIG) });
+  state.files.set("/work/photo.png", PNG_MAGIC);
+  const tool = registrations[0];
+  const exec = { agent: { session: { header: { cwd: "/work" }, deriveMessages: () => [] } }, signal: undefined };
+  const out = await tool.execute({ path: "photo.png", instruction: "提取颜色" }, exec);
+  assert.deepEqual(out, { text: "描述内容" });
+  assert.equal(state.savedImages.length, 1);
+  assert.equal(state.savedImages[0].mediaType, "image/png");
+  assert.equal(state.savedImages[0].name, "photo.png");
+  const visionCall = calls.find((c) => c.messages.some((m) => m.content.some((b) => b.type === "image")));
+  assert.equal(visionCall.messages[0].content[1].attachment.attachmentId, "sha256:file");
+  assert.equal(visionCall.messages[0].content[0].text, "提取颜色");
+});
+
 test("tool execute: resolves an attachment id from another loaded session", async () => {
   const { ctx, calls, registrations, state } = mockCtx();
   apply(ctx, { configPath: writeConfig(VISION_CONFIG) });
@@ -456,7 +519,8 @@ test("tool execute: errors surface clearly", async () => {
   const tool2 = configured.registrations[0];
   const missing = { agent: { session: { deriveMessages: () => [{ content: [text] }] } }, signal: undefined };
   await assert.rejects(() => tool2.execute({ attachment: "sha256:nope" }, missing), /was found/);
-  await assert.rejects(() => tool2.execute({ attachment: "" }, missing), /non-empty/);
+  await assert.rejects(() => tool2.execute({ attachment: "" }, missing), /provide exactly one of/);
+  await assert.rejects(() => tool2.execute({ attachment: "sha256:aaa", path: "/tmp/x.png" }, missing), /provide exactly one of/);
 });
 
 // --- 专用配置文件 -------------------------------------------------------------
