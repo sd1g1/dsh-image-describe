@@ -24,9 +24,13 @@ npx @deepseek-ai/dsh plugin --profile web add github:sd1g1/dsh-image-describe
 - `prompt`：可选，默认兜底指令
 - `maxTokens`：可选，默认 1500
 
+## 调用方式
+
+纯文本模型可以在之后的任意一步自行调用 `describe_image`，不需要用户重新发送图片：传入之前标记里出现过的 `attachmentId` 即可。插件会依次搜索当前会话的派生消息、完整事件日志（被压缩的历史仍可解析）以及当前已加载的其他会话。
+
 ## 验证
 
-给纯文本模型发送一张图片：请求会被替换为 `attachmentId` 标记，模型可调用 `describe_image` 获取图片描述。也可以直接编辑配置为不存在的模型，观察日志/工具错误来确认插件已挂载。
+给纯文本模型发送一张图片：请求会被替换为 `attachmentId` 标记，模型可调用 `describe_image` 获取图片描述；之后让模型直接凭该 `attachmentId` 再次调用，也应成功。也可以直接编辑配置为不存在的模型，观察日志/工具错误来确认插件已挂载。
 
 ## 卸载
 

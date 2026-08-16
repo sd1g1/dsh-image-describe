@@ -125,6 +125,23 @@ test("resolveAttachmentRef accepts a ref object and finds an id in the session",
   assert.throws(() => resolveAttachmentRef({ session: { deriveMessages: () => [] } }, "sha256:aaa"), /was found/);
 });
 
+test("resolveAttachmentRef finds compacted history and other loaded sessions", () => {
+  const compacted = {
+    session: {
+      deriveMessages: () => [],
+      events: [{ type: "user/message", data: { role: "user", content: [text, image] } }]
+    }
+  };
+  assert.equal(resolveAttachmentRef(compacted, "sha256:aaa"), ref);
+
+  const otherSession = {
+    deriveMessages: () => [],
+    events: [{ type: "tool/result", data: { message: { role: "tool", content: [image] } } }]
+  };
+  const store = { list: () => [otherSession] };
+  assert.equal(resolveAttachmentRef({ session: { deriveMessages: () => [] } }, "sha256:aaa", store), ref);
+});
+
 test("describeAttachment verifies bytes then streams the instruction + image to the vision model", async () => {
   const seen = [];
   const ctx = {
@@ -156,7 +173,7 @@ function mockCtx({ targetSupportsImage = false, visionFails = false, toolsAvaila
   const calls = [];
   const registrations = [];
   const injectCallbacks = [];
-  const state = { toolsAvailable };
+  const state = { toolsAvailable, sessions: [] };
   const llm = {
     resolveModelInfo: async (provider, model) => {
       if (model === "vision-model") return { provider, id: model, inputModalities: ["text", "image"] };
@@ -192,7 +209,7 @@ function mockCtx({ targetSupportsImage = false, visionFails = false, toolsAvaila
     },
     get: (name) => name === "llm" ? llm : name === "attachments" ? {
       readImage: async () => ({ ref, data: new Uint8Array(4) })
-    } : name === "tools" && state.toolsAvailable ? { register: (definition) => { registrations.push(definition); return () => {}; } } : undefined,
+    } : name === "sessions" ? { list: () => state.sessions } : name === "tools" && state.toolsAvailable ? { register: (definition) => { registrations.push(definition); return () => {}; } } : undefined,
     inject: (names, callback) => {
       injectCallbacks.push({ names, callback });
       // 模拟 Cordis：所依赖服务当前全部可用时立即执行回调。
@@ -411,6 +428,20 @@ test("tool execute: omitted instruction falls back to the configured prompt", as
   assert.deepEqual(out, { text: "描述内容" });
   const visionCall = calls.find((c) => c.messages.some((m) => m.content.some((b) => b.type === "image")));
   assert.match(visionCall.messages[0].content[0].text, /^请详细描述/); // 内置默认提示词
+});
+
+test("tool execute: resolves an attachment id from another loaded session", async () => {
+  const { ctx, calls, registrations, state } = mockCtx();
+  apply(ctx, { configPath: writeConfig(VISION_CONFIG) });
+  state.sessions = [{
+    deriveMessages: () => [],
+    events: [{ type: "user/message", data: { role: "user", content: [image] } }]
+  }];
+  const tool = registrations[0];
+  const exec = { agent: { session: { deriveMessages: () => [] } }, signal: undefined };
+  const out = await tool.execute({ attachment: "sha256:aaa" }, exec);
+  assert.deepEqual(out, { text: "描述内容" });
+  assert.ok(calls.some((c) => c.messages.some((m) => m.content.some((b) => b.type === "image"))));
 });
 
 test("tool execute: errors surface clearly", async () => {
