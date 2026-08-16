@@ -1,8 +1,11 @@
 {
+  // 必填：填写支持图片输入的视觉模型。两项都留空时插件保持休眠，不影响正常请求。
   "vision": {
-    "provider": "my-vision-provider",
-    "model": "vision-model"
+    "provider": "",
+    "model": ""
   },
+  // 可选：describe_image 未提供 instruction 时使用的默认描述指令。
   "prompt": "请详细描述这张图片的内容：包括其中的文字（请原文引用）、主要对象、布局、颜色与氛围，以及任何可能对后续问题有用的细节。如果图片中有代码、表格或公式，请完整准确地转录。",
+  // 可选：视觉模型单次回答的最大 token 数。
   "maxTokens": 1500
 }

@@ -2,6 +2,9 @@
   "name": "@local/dsh-image-describe",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20"
+  },
   "description": "DeepSeek Harness 宿主插件：让不支持图片输入的纯文本主模型也能\"看图\"（describe_image 工具 + 图片标记替换）",
   "type": "module",
   "main": "lib/index.js",
@@ -15,12 +18,14 @@
   "files": [
     "lib/**/*.js",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "image-describe.example.json"
   ],
   "scripts": {
     "test": "node --test"
   },
   "keywords": [
+    "dsh-plugin",
     "deepseek-harness",
     "cordis",
     "vision",

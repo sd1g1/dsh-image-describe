@@ -1,11 +1,13 @@
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
-  apply, collectImageBlocks, contentHasImage, describeAttachment, loadConfig,
-  markerText, parseConfigSection, resolveAttachmentRef, rewriteMessages,
+  apply, collectImageBlocks, contentHasImage, describeAttachment, installDefaultConfig,
+  loadConfig, markerText, parseConfigSection, resolveAttachmentRef, rewriteMessages,
   stripJsonComments, supportsImageInput, streamText
 } from "../lib/index.js";
 
@@ -13,6 +15,8 @@ import {
 const TEST_HOME = mkdtempSync(join(tmpdir(), "vf-test-"));
 /** 一个确保不存在的配置路径，防止 harness 主目录默认文件泄漏进测试。 */
 const ABSENT_PATH = join(TEST_HOME, "absent.json");
+/** 随包分发的默认配置模板；测试直接使用仓库内文件，不触碰用户主目录。 */
+const TEMPLATE_PATH = fileURLToPath(new URL("../image-describe.example.json", import.meta.url));
 
 let configSeq = 0;
 /** 在全新路径写入一个专用配置文件并返回该路径。 */
@@ -88,6 +92,25 @@ test("streamText collects text deltas and throws on error finish", async () => {
   await assert.rejects(() => streamText(failing, {}), /boom/);
 });
 
+test("installDefaultConfig copies the template and never overwrites an existing file", () => {
+  const path = join(TEST_HOME, "auto-install", "image-describe.json");
+  assert.equal(installDefaultConfig(path, TEMPLATE_PATH), true);
+  assert.equal(readFileSync(path, "utf8"), readFileSync(TEMPLATE_PATH, "utf8"));
+  assert.equal(installDefaultConfig(path, TEMPLATE_PATH), false);
+  writeFileSync(path, "{ custom }", "utf8");
+  assert.equal(installDefaultConfig(path, TEMPLATE_PATH), false);
+  assert.equal(readFileSync(path, "utf8"), "{ custom }");
+});
+
+test("shipped template stays dormant until provider/model are filled", () => {
+  const path = join(TEST_HOME, "shipped-template.json");
+  assert.equal(installDefaultConfig(path, TEMPLATE_PATH), true);
+  const ctx = { get: () => ({}), logger: { warn() {} } };
+  assert.equal(loadConfig(ctx, path), null); // JSONC 模板可解析，但 vision 为空
+  writeFileSync(path, `{"vision": {"provider": "p", "model": "m"}}`);
+  assert.equal(loadConfig(ctx, path).provider, "p");
+});
+
 test("resolveAttachmentRef accepts a ref object and finds an id in the session", () => {
   assert.equal(resolveAttachmentRef(undefined, ref), ref);
   const agent = { session: { deriveMessages: () => [
@@ -95,8 +118,10 @@ test("resolveAttachmentRef accepts a ref object and finds an id in the session",
     { content: [image] }
   ] } };
   assert.equal(resolveAttachmentRef(agent, "sha256:aaa"), ref);
+  assert.equal(resolveAttachmentRef(agent, "  sha256:aaa  "), ref);
   assert.throws(() => resolveAttachmentRef(agent, "sha256:nope"), /was found/);
   assert.throws(() => resolveAttachmentRef(agent, ""), /attachmentId string/);
+  assert.throws(() => resolveAttachmentRef(agent, "   "), /attachmentId string/);
   assert.throws(() => resolveAttachmentRef({ session: { deriveMessages: () => [] } }, "sha256:aaa"), /was found/);
 });
 
@@ -248,6 +273,26 @@ test("apply: dormant without a config file", async () => {
   await drain(ctx._listener(options([text, image]), () => { nextCalled = true; return emptyStream(); }));
   assert.equal(nextCalled, true);
   assert.equal(calls.length, 0);
+  assert.equal(existsSync(ABSENT_PATH), false); // 自定义路径绝不自动创建模板
+});
+
+test("apply: default path installs the shipped template in an isolated DSH_HOME", () => {
+  const home = mkdtempSync(join(tmpdir(), "vf-dsh-home-"));
+  const entry = new URL("../lib/index.js", import.meta.url).href;
+  const code = `
+    import { apply } from ${JSON.stringify(entry)};
+    const ctx = { get() {}, on() {}, inject() {}, logger: { info() {}, warn() {} } };
+    apply(ctx);
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", code], {
+    cwd: TEST_HOME,
+    env: { ...process.env, DSH_HOME: home },
+    encoding: "utf8"
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const path = join(home, "image-describe.json");
+  assert.equal(readFileSync(path, "utf8"), readFileSync(TEMPLATE_PATH, "utf8"));
+  assert.equal(existsSync(path), true);
 });
 
 test("apply: registers the describe_image tool with the right schema", () => {
@@ -413,6 +458,11 @@ test("parseConfigSection normalizes a raw object with defaults", () => {
   const full = parseConfigSection({ vision: { provider: "my-vision-provider", model: "vision-model" }, prompt: "extract", maxTokens: 300 });
   assert.equal(full.prompt, "extract");
   assert.equal(full.maxTokens, 300);
+  assert.equal(parseConfigSection({ vision: { provider: "  ", model: "vision-model" } }), null);
+  const trimmed = parseConfigSection({ vision: { provider: "  my-vision-provider  ", model: " vision-model " }, prompt: "  提取内容  " });
+  assert.equal(trimmed.provider, "my-vision-provider");
+  assert.equal(trimmed.model, "vision-model");
+  assert.equal(trimmed.prompt, "提取内容");
 });
 
 test("loadConfig: the dedicated JSONC file is the only config source", () => {
