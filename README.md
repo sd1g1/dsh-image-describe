@@ -16,20 +16,22 @@ npx @deepseek-ai/dsh plugin --profile web add github:sd1g1/dsh-image-describe
 {
   "vision": { "provider": "my-vision-provider", "model": "vision-model" },
   "prompt": "请详细描述这张图片的内容",
-  "maxTokens": 1500
+  "maxTokens": 1500,
+  "image": { "autoResize": true }
 }
 ```
 
 - `vision.provider` / `vision.model`：必填；留空 = 休眠
 - `prompt`：可选，默认兜底指令
 - `maxTokens`：可选，默认 1500
+- `image.autoResize`：可选，默认 `true`。发送给视觉模型前沿用 pi-coding-agent 的图片处理方法：大图先缩到 2000x2000，再在 PNG/多档 JPEG 中选最小编码；处理失败时回退原图，不影响看图。设为 `false` 关闭
 
 ## 调用方式
 
 `describe_image` 的 `attachment` 和 `path` 二选一：
 
 - `attachment`：使用之前标记里出现过的 `attachmentId`，无需用户重新发送图片。插件会依次搜索当前会话的派生消息、完整事件日志（被压缩的历史仍可解析）以及当前已加载的其他会话。
-- `path`：直接描述本地图片文件（绝对路径，或相对会话 cwd 的相对路径；支持 png/jpeg/webp/gif）。插件通过宿主 `fs` 服务读取文件，再交给附件服务校验并转为视觉模型可读的引用。
+- `path`：直接描述本地图片文件（绝对路径，或相对会话 cwd 的相对路径；支持 png/jpeg/webp/gif）。插件通过宿主 `fs` 服务读取文件，再交给附件服务校验并转为视觉模型可读的引用；与 `attachment` 一样，描述前会按 `image.autoResize` 预处理。
 
 ## 验证
 

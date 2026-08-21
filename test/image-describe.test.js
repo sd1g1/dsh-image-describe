@@ -6,10 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, attachmentFromFile, collectImageBlocks, contentHasImage, describeAttachment,
-  inferImageMediaType, installDefaultConfig, loadConfig, markerText, parseConfigSection,
-  resolveAttachmentRef, rewriteMessages, stripJsonComments, supportsImageInput, streamText
+  apply, attachmentFromFile, collectImageBlocks, contentHasImage, DEFAULT_IMAGE_AUTO_RESIZE,
+  describeAttachment, inferImageMediaType, installDefaultConfig, loadConfig, markerText,
+  parseConfigSection, resolveAttachmentRef, rewriteMessages, stripJsonComments,
+  supportsImageInput, streamText
 } from "../lib/index.js";
+import { formatDimensionNote, resizeImage, resizeImageInProcess } from "../lib/image-resize.js";
 
 /** 每个测试套件的临时目录；每个测试使用各自的文件路径（模块缓存按路径区分）。 */
 const TEST_HOME = mkdtempSync(join(tmpdir(), "vf-test-"));
@@ -32,11 +34,36 @@ const image = { type: "image", attachment: ref };
 const text = { type: "text", text: "hello" };
 const PNG_MAGIC = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+/** 2001x2 的合法 PNG：刚好超过 pi-coding-agent 默认 2000px 宽，用于触发缩放。 */
+const WIDE_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAB9EAAAACCAIAAABgybu6AAAALUlEQVR42u3QMQEAMAgAoLkg3vZPYSxD6AkRiM56AAAAAADA2lcAAAAAAAAnBgbaARLk1D87AAAAAElFTkSuQmCC", "base64");
+
 test("markerText embeds the attachmentId and hints at the tool", () => {
   const marker = markerText(image);
   assert.ok(marker.includes("sha256:aaa"));
   assert.ok(marker.includes("describe_image"));
   assert.match(markerText({ type: "image" }), /附件不可用/);
+});
+
+test("resizeImage follows the pi-coding-agent strategy (worker path)", async () => {
+  const result = await resizeImage(new Uint8Array(WIDE_PNG), "image/png");
+  assert.ok(result !== null);
+  assert.equal(result.originalWidth, 2001);
+  assert.equal(result.originalHeight, 2);
+  assert.equal(result.width, 2000);
+  assert.equal(result.height, 2);
+  assert.equal(result.wasResized, true);
+  assert.ok(["image/png", "image/jpeg"].includes(result.mimeType));
+  assert.ok(result.data.length > 0);
+  const note = formatDimensionNote(result);
+  assert.match(note, /original 2001x2/);
+  assert.match(note, /displayed at 2000x2/);
+});
+
+test("resizeImageInProcess keeps images already within limits untouched", async () => {
+  const result = await resizeImageInProcess(new Uint8Array(WIDE_PNG), "image/png", { maxWidth: 2001, maxHeight: 2 });
+  assert.equal(result.wasResized, false);
+  assert.equal(result.width, 2001);
+  assert.equal(result.mimeType, "image/png");
 });
 
 test("contentHasImage walks top-level and nested tool-result blocks", () => {
@@ -195,6 +222,85 @@ test("describeAttachment verifies bytes then streams the instruction + image to 
   assert.equal(request.maxTokens, 100);
   assert.equal(request.messages[0].content[0].text, "提取数字");
   assert.equal(request.messages[0].content[1].type, "image");
+  assert.equal(request.messages[0].content[1].attachment.attachmentId, "sha256:aaa");
+});
+
+test("describeAttachment resizes oversized images before calling the vision model", async () => {
+  const seen = [];
+  const ctx = {
+    logger: { warn() {} },
+    get: (name) => name === "attachments" ? {
+      readImage: async (r) => { seen.push(["readImage", r.attachmentId]); return { ref: r, data: new Uint8Array(WIDE_PNG) }; },
+      saveImage: async (input) => {
+        seen.push(["saveImage", input]);
+        return { attachmentId: "sha256:resized", mediaType: input.mediaType, bytes: input.data.byteLength, width: 2000, height: 2 };
+      }
+    } : name === "llm" ? {
+      stream: (request) => {
+        seen.push(["stream", request]);
+        return (async function* () {
+          yield { type: "text-delta", index: 0, text: "一张宽图" };
+          yield { type: "finish", reason: { kind: "completed" } };
+        })();
+      }
+    } : undefined
+  };
+  const out = await describeAttachment(ctx, { provider: "my-vision-provider", model: "vision-model", prompt: "d", maxTokens: 100 }, ref, "提取文字", undefined);
+  assert.equal(out, "一张宽图");
+  const saved = seen.find(([name]) => name === "saveImage")[1];
+  assert.equal(saved.mediaType, "image/png");
+  assert.ok(saved.data instanceof Uint8Array);
+  const request = seen.find(([name]) => name === "stream")[1];
+  assert.equal(request.messages[0].content[0].text, "[Image: original 2001x2, displayed at 2000x2. Multiply coordinates by 1.00 to map to original image.]\n\n提取文字");
+  assert.equal(request.messages[0].content[1].attachment.attachmentId, "sha256:resized");
+});
+
+test("describeAttachment skips preprocessing when image.autoResize is false", async () => {
+  const seen = [];
+  const ctx = {
+    logger: { warn() {} },
+    get: (name) => name === "attachments" ? {
+      readImage: async (r) => { seen.push(["readImage", r.attachmentId]); return { ref: r, data: new Uint8Array(WIDE_PNG) }; },
+      saveImage: async () => { seen.push(["saveImage"]); return ref; }
+    } : name === "llm" ? {
+      stream: (request) => {
+        seen.push(["stream", request]);
+        return (async function* () {
+          yield { type: "text-delta", index: 0, text: "原图" };
+          yield { type: "finish", reason: { kind: "completed" } };
+        })();
+      }
+    } : undefined
+  };
+  await describeAttachment(ctx, { provider: "my-vision-provider", model: "vision-model", prompt: "d", maxTokens: 100, image: { autoResize: false } }, ref, "只看原图", undefined);
+  assert.equal(seen.some(([name]) => name === "saveImage"), false);
+  const request = seen.find(([name]) => name === "stream")[1];
+  assert.equal(request.messages[0].content[0].text, "只看原图");
+  assert.equal(request.messages[0].content[1].attachment.attachmentId, "sha256:aaa");
+});
+
+test("describeAttachment falls back to the original image when preprocessing fails", async () => {
+  const seen = [];
+  const ctx = {
+    logger: { warn() {} },
+    get: (name) => name === "attachments" ? {
+      readImage: async (r) => { seen.push(["readImage", r.attachmentId]); return { ref: r, data: new Uint8Array(WIDE_PNG) }; },
+      saveImage: async () => { seen.push(["saveImage"]); throw new Error("save failed"); }
+    } : name === "llm" ? {
+      stream: (request) => {
+        seen.push(["stream", request]);
+        return (async function* () {
+          yield { type: "text-delta", index: 0, text: "原图兜底" };
+          yield { type: "finish", reason: { kind: "completed" } };
+        })();
+      }
+    } : undefined
+  };
+  const out = await describeAttachment(ctx, { provider: "my-vision-provider", model: "vision-model", prompt: "d", maxTokens: 100 }, ref, "仍要描述", undefined);
+  assert.equal(out, "原图兜底");
+  assert.equal(seen.some(([name]) => name === "saveImage"), true);
+  const request = seen.find(([name]) => name === "stream")[1];
+  assert.equal(request.messages[0].content[0].text, "仍要描述");
   assert.equal(request.messages[0].content[1].attachment.attachmentId, "sha256:aaa");
 });
 
@@ -549,6 +655,7 @@ test("parseConfigSection normalizes a raw object with defaults", () => {
   assert.equal(config.provider, "my-vision-provider");
   assert.equal(config.model, "vision-model");
   assert.equal(config.maxTokens, 1500);
+  assert.equal(config.image.autoResize, DEFAULT_IMAGE_AUTO_RESIZE);
   assert.ok(config.prompt.length > 0);
   const full = parseConfigSection({ vision: { provider: "my-vision-provider", model: "vision-model" }, prompt: "extract", maxTokens: 300 });
   assert.equal(full.prompt, "extract");
@@ -558,6 +665,8 @@ test("parseConfigSection normalizes a raw object with defaults", () => {
   assert.equal(trimmed.provider, "my-vision-provider");
   assert.equal(trimmed.model, "vision-model");
   assert.equal(trimmed.prompt, "提取内容");
+  assert.equal(parseConfigSection({ vision: { provider: "p", model: "m" }, image: { autoResize: false } }).image.autoResize, false);
+  assert.equal(parseConfigSection({ vision: { provider: "p", model: "m" }, image: false }).image.autoResize, false);
 });
 
 test("loadConfig: the dedicated JSONC file is the only config source", () => {

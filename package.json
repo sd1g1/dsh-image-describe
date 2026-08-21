@@ -48,6 +48,9 @@
       "patch": "./cordis.patch.yml"
     }
   },
+  "dependencies": {
+    "@silvia-odwyer/photon-node": "0.3.4"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1"
   }
